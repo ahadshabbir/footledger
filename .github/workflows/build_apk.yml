@@ -1,0 +1,62 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use lib from zip if lib/ is missing
+        run: |
+          if [ ! -f lib/main.dart ]; then
+            ZIP=$(ls -1 footledger*.zip 2>/dev/null | head -n 1 || true)
+            if [ -n "$ZIP" ]; then
+              unzip -q -o "$ZIP" -d _unz
+              cp -r _unz/footledger/lib ./lib
+            fi
+          fi
+          test -f lib/main.dart || { echo "ERROR: lib/main.dart not found. Upload lib/ or footledger_step6_lib.zip to the repo root."; exit 1; }
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.29.3'
+          cache: true
+
+      - name: Create Android files if missing
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --org com.footledger --project-name footledger .
+            sed -i 's/android:label="[^"]*"/android:label="FootLedger"/' android/app/src/main/AndroidManifest.xml
+            echo "org.gradle.jvmargs=-Xmx4g" >> android/gradle.properties
+          fi
+
+      - name: Keep the same signing key between builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: footledger-debug-keystore-v1
+
+      - run: flutter pub get
+      - run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: footledger-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
